@@ -1,0 +1,7 @@
+# Ignore local environment files for the AI microservice
+.env
+.env.local
+
+# Node modules / python envs (if applicable)
+node_modules/
+.venv/
