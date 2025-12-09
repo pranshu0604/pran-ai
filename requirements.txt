@@ -3,5 +3,10 @@ uvicorn[standard]==0.23.2
 python-dotenv==1.0.0
 pytest==7.4.2
 pytest-asyncio==0.21.0
-pydantic==2.7.0
-openai==1.0.0
+pydantic>=2.7.4,<3.0.0
+openai>=1.60.0,<2.0.0
+langchain==0.3.13
+langchain-openai==0.2.14
+langchain-core==0.3.28
+langgraph==0.2.65
+httpx==0.28.1
