@@ -154,7 +154,7 @@ Provide a comprehensive performance report with metrics, scores, and actionable 
 
         # Prepare repos summary
         repos_summary = "\n".join([
-            f"- {repo.get('name', 'N/A')}: {repo.get('description', 'No description')[:80]}... | Stars: {repo.get('stars', 0)} | Language: {repo.get('language', 'N/A')}"
+            f"- {repo.get('name', 'N/A')}: {(repo.get('description') or 'No description')[:80]}... | Stars: {repo.get('stars', 0)} | Language: {repo.get('language') or 'N/A'}"
             for repo in repos_data[:10]  # Limit to 10 repos
         ])
 

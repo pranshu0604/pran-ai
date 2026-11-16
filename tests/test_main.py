@@ -13,7 +13,11 @@ TOKEN = "local-tests-only-00000000000000000000"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 PROFILE = {"user_data": {"username": "portfolio"}, "target_tier": "BEGINNER"}
 CONTRACTS = {
-    "/v1/reports/github": ({**PROFILE, "repos_data": []}, "overall_score", 73),
+    "/v1/reports/github": (
+        {**PROFILE, "repos_data": [{"name": "repo", "description": None, "language": None}]},
+        "overall_score",
+        73,
+    ),
     "/v1/reports/twitter": ({**PROFILE, "posts_data": []}, "overall_score", 73),
     "/v1/suggestions/github": (PROFILE, "growth_strategy", "Write a quickstart"),
     "/v1/suggestions/twitter": (PROFILE, "engagement_strategy", "Share project progress"),
