@@ -2,12 +2,11 @@
 LangChain service for generating structured AI outputs.
 Uses LangChain with structured output parsing and LangGraph for workflows.
 """
-import os
-import logging
 from typing import Optional, List, Dict, Any
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import PydanticOutputParser
+from .config import provider_settings
 from .output_schemas import (
     TwitterPerformanceReport,
     GitHubPerformanceReport,
@@ -17,29 +16,24 @@ from .output_schemas import (
     CustomPromptResponse,
 )
 
-log = logging.getLogger("ai.langchain_service")
+def recent_context(items: Optional[List[str]], fallback: str) -> str:
+    return "\n---\n".join(item[:1000] for item in items[:2]) if items else fallback
 
 
 class LangChainService:
     """Service for generating AI content using LangChain with structured outputs"""
 
     def __init__(self):
-        self.api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("MODEL_API_KEY")
-        self.base_url = os.environ.get("OPENAI_COMPAT_BASE_URL")
-        self.model_name = os.environ.get("MODEL_NAME", "gpt-4")
-
-        if not self.api_key:
-            log.warning("No API key found. AI features will not work properly.")
-            self.llm = None
-        else:
-            # Initialize LangChain ChatOpenAI with OpenAI-compatible base URL
-            self.llm = ChatOpenAI(
-                model=self.model_name,
-                api_key=self.api_key,
-                base_url=self.base_url if self.base_url else None,
-                temperature=0.7,
-            )
-            log.info(f"LangChain service initialized with model: {self.model_name}")
+        api_key, base_url, model = provider_settings()
+        self.llm = ChatOpenAI(
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            temperature=0.3,
+            max_tokens=2048,
+            timeout=45,
+            max_retries=0,
+        ).bind(response_format={"type": "json_object"})
 
     async def generate_twitter_performance_report(
         self,
@@ -49,9 +43,6 @@ class LangChainService:
         previous_reports: Optional[List[str]] = None,
     ) -> TwitterPerformanceReport:
         """Generate a performance report for Twitter/X account"""
-
-        if not self.llm:
-            raise ValueError("LLM not configured")
 
         parser = PydanticOutputParser(pydantic_object=TwitterPerformanceReport)
 
@@ -97,7 +88,7 @@ Provide a comprehensive performance report with metrics, sentiment analysis, sco
             for post in posts_data[:10]  # Limit to 10 recent posts
         ])
 
-        previous_context = "\n".join(previous_reports) if previous_reports else "No previous reports"
+        previous_context = recent_context(previous_reports, "No previous reports")
 
         chain = prompt | self.llm | parser
 
@@ -122,9 +113,6 @@ Provide a comprehensive performance report with metrics, sentiment analysis, sco
         previous_reports: Optional[List[str]] = None,
     ) -> GitHubPerformanceReport:
         """Generate a performance report for GitHub account"""
-
-        if not self.llm:
-            raise ValueError("LLM not configured")
 
         parser = PydanticOutputParser(pydantic_object=GitHubPerformanceReport)
 
@@ -170,7 +158,7 @@ Provide a comprehensive performance report with metrics, scores, and actionable 
             for repo in repos_data[:10]  # Limit to 10 repos
         ])
 
-        previous_context = "\n".join(previous_reports) if previous_reports else "No previous reports"
+        previous_context = recent_context(previous_reports, "No previous reports")
 
         chain = prompt | self.llm | parser
 
@@ -200,9 +188,6 @@ Provide a comprehensive performance report with metrics, scores, and actionable 
         previous_suggestions: Optional[List[str]] = None,
     ) -> TwitterContentSuggestions:
         """Generate content suggestions for Twitter/X"""
-
-        if not self.llm:
-            raise ValueError("LLM not configured")
 
         parser = PydanticOutputParser(pydantic_object=TwitterContentSuggestions)
 
@@ -237,7 +222,7 @@ Provide actionable content suggestions including bio, tweets, posting strategy, 
         ])
 
         report_context = based_on_report if based_on_report else "No performance report available"
-        previous_context = "\n".join(previous_suggestions) if previous_suggestions else "No previous suggestions"
+        previous_context = recent_context(previous_suggestions, "No previous suggestions")
 
         chain = prompt | self.llm | parser
 
@@ -263,9 +248,6 @@ Provide actionable content suggestions including bio, tweets, posting strategy, 
         previous_suggestions: Optional[List[str]] = None,
     ) -> GitHubContentSuggestions:
         """Generate content suggestions for GitHub"""
-
-        if not self.llm:
-            raise ValueError("LLM not configured")
 
         parser = PydanticOutputParser(pydantic_object=GitHubContentSuggestions)
 
@@ -300,7 +282,7 @@ Provide actionable suggestions for commits, PRs, issues, bio, and overall growth
         ])
 
         report_context = based_on_report if based_on_report else "No performance report available"
-        previous_context = "\n".join(previous_suggestions) if previous_suggestions else "No previous suggestions"
+        previous_context = recent_context(previous_suggestions, "No previous suggestions")
 
         chain = prompt | self.llm | parser
 
@@ -323,9 +305,6 @@ Provide actionable suggestions for commits, PRs, issues, bio, and overall growth
         user_profile: Dict[str, Any],
     ) -> ReplySuggestion:
         """Generate a suggested reply to a specific tweet"""
-
-        if not self.llm:
-            raise ValueError("LLM not configured")
 
         parser = PydanticOutputParser(pydantic_object=ReplySuggestion)
 
@@ -369,9 +348,6 @@ Create an engaging, authentic reply that adds value and aligns with the user's p
     ) -> CustomPromptResponse:
         """Generate response to a custom user prompt (paid feature)"""
 
-        if not self.llm:
-            raise ValueError("LLM not configured")
-
         parser = PydanticOutputParser(pydantic_object=CustomPromptResponse)
 
         prompt = ChatPromptTemplate.from_messages([
@@ -397,8 +373,8 @@ Previous Suggestions:
 Provide a detailed, actionable response to the user's request.""")
         ])
 
-        reports_context = "\n---\n".join(previous_reports) if previous_reports else "No previous reports"
-        suggestions_context = "\n---\n".join(previous_suggestions) if previous_suggestions else "No previous suggestions"
+        reports_context = recent_context(previous_reports, "No previous reports")
+        suggestions_context = recent_context(previous_suggestions, "No previous suggestions")
 
         chain = prompt | self.llm | parser
 

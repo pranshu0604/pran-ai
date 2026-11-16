@@ -2,9 +2,12 @@
 API routes for AI service endpoints.
 Handles performance reports, content suggestions, and custom prompts.
 """
-from fastapi import APIRouter, HTTPException, status
+import json
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any, Literal
+from .config import require_service_token
 from .langchain_service import get_langchain_service
 from .output_schemas import (
     TwitterPerformanceReport,
@@ -16,8 +19,12 @@ from .output_schemas import (
 )
 import logging
 
-log = logging.getLogger("ai.routes")
-router = APIRouter(prefix="/v1", tags=["AI"])
+log = logging.getLogger("uvicorn.error")
+router = APIRouter(prefix="/v1", tags=["AI"], dependencies=[Depends(require_service_token)])
+
+
+def sse(event: Dict[str, Any]) -> str:
+    return f"data: {json.dumps(event)}\n\n"
 
 
 # Request Models
@@ -142,14 +149,41 @@ async def generate_twitter_report(request: TwitterPerformanceRequest):
             target_tier=request.target_tier,
             previous_reports=request.previous_reports,
         )
-        log.info(f"Generated Twitter report for user: {request.user_data.get('username')}")
         return result
     except Exception as e:
-        log.error(f"Error generating Twitter report: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate report: {str(e)}"
-        )
+        log.warning("Error generating Twitter report: %s", type(e).__name__)
+        raise HTTPException(502, "AI provider request failed") from None
+
+
+@router.post(
+    "/reports/twitter/stream",
+    status_code=status.HTTP_200_OK,
+    summary="Stream Twitter Performance Report"
+)
+async def stream_twitter_report(request: TwitterPerformanceRequest):
+    """
+    SSE wrapper for the dashboard's streaming report UI.
+
+    The current LangChain report generator returns a validated structured object,
+    so this endpoint streams status tokens while generating, then emits the final
+    `done` event shape expected by the Next.js route.
+    """
+    async def event_stream():
+        try:
+            yield sse({"type": "token", "content": "Analyzing profile and recent posts...\n"})
+            service = get_langchain_service()
+            result = await service.generate_twitter_performance_report(
+                user_data=request.user_data,
+                posts_data=request.posts_data,
+                target_tier=request.target_tier,
+                previous_reports=request.previous_reports,
+            )
+            yield sse({"type": "done", "report": result.model_dump()})
+        except Exception as e:
+            log.warning("Error streaming Twitter report: %s", type(e).__name__)
+            yield sse({"type": "error", "message": "AI provider request failed"})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
 
 @router.post(
@@ -178,14 +212,10 @@ async def generate_github_report(request: GitHubPerformanceRequest):
             target_tier=request.target_tier,
             previous_reports=request.previous_reports,
         )
-        log.info(f"Generated GitHub report for user: {request.user_data.get('username')}")
         return result
     except Exception as e:
-        log.error(f"Error generating GitHub report: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate report: {str(e)}"
-        )
+        log.warning("Error generating GitHub report: %s", type(e).__name__)
+        raise HTTPException(502, "AI provider request failed") from None
 
 
 @router.post(
@@ -214,14 +244,39 @@ async def generate_twitter_suggestions(request: TwitterSuggestionsRequest):
             custom_prompt=request.custom_prompt,
             previous_suggestions=request.previous_suggestions,
         )
-        log.info(f"Generated Twitter suggestions for user: {request.user_data.get('username')}")
         return result
     except Exception as e:
-        log.error(f"Error generating Twitter suggestions: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate suggestions: {str(e)}"
-        )
+        log.warning("Error generating Twitter suggestions: %s", type(e).__name__)
+        raise HTTPException(502, "AI provider request failed") from None
+
+
+@router.post(
+    "/suggestions/twitter/stream",
+    status_code=status.HTTP_200_OK,
+    summary="Stream Twitter Content Suggestions"
+)
+async def stream_twitter_suggestions(request: TwitterSuggestionsRequest):
+    """
+    SSE wrapper for the dashboard's streaming suggestions UI.
+    Emits the `done` event shape expected by the Next.js route.
+    """
+    async def event_stream():
+        try:
+            yield sse({"type": "token", "content": "Creating tailored content suggestions...\n"})
+            service = get_langchain_service()
+            result = await service.generate_twitter_content_suggestions(
+                user_data=request.user_data,
+                target_tier=request.target_tier,
+                based_on_report=request.based_on_report,
+                custom_prompt=request.custom_prompt,
+                previous_suggestions=request.previous_suggestions,
+            )
+            yield sse({"type": "done", "suggestions": result.model_dump()})
+        except Exception as e:
+            log.warning("Error streaming Twitter suggestions: %s", type(e).__name__)
+            yield sse({"type": "error", "message": "AI provider request failed"})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
 
 @router.post(
@@ -251,14 +306,10 @@ async def generate_github_suggestions(request: GitHubSuggestionsRequest):
             custom_prompt=request.custom_prompt,
             previous_suggestions=request.previous_suggestions,
         )
-        log.info(f"Generated GitHub suggestions for user: {request.user_data.get('username')}")
         return result
     except Exception as e:
-        log.error(f"Error generating GitHub suggestions: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate suggestions: {str(e)}"
-        )
+        log.warning("Error generating GitHub suggestions: %s", type(e).__name__)
+        raise HTTPException(502, "AI provider request failed") from None
 
 
 @router.post(
@@ -281,14 +332,10 @@ async def generate_reply_suggestion(request: ReplySuggestionRequest):
             tweet_context=request.tweet_context,
             user_profile=request.user_profile,
         )
-        log.info(f"Generated reply suggestion for user: {request.user_profile.get('username')}")
         return result
     except Exception as e:
-        log.error(f"Error generating reply suggestion: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate reply suggestion: {str(e)}"
-        )
+        log.warning("Error generating reply suggestion: %s", type(e).__name__)
+        raise HTTPException(502, "AI provider request failed") from None
 
 
 @router.post(
@@ -315,11 +362,7 @@ async def generate_custom_response(request: CustomPromptRequest):
             previous_reports=request.previous_reports,
             previous_suggestions=request.previous_suggestions,
         )
-        log.info(f"Generated custom response for user: {request.user_context.get('username')}")
         return result
     except Exception as e:
-        log.error(f"Error generating custom response: {str(e)}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to generate custom response: {str(e)}"
-        )
+        log.warning("Error generating custom response: %s", type(e).__name__)
+        raise HTTPException(502, "AI provider request failed") from None
