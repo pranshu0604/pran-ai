@@ -2,16 +2,15 @@
 LangChain service for generating structured AI outputs.
 Uses LangChain with structured output parsing and LangGraph for workflows.
 """
-from typing import Optional, List, Dict, Any
+import os
+from typing import Optional, List, Dict, Any, AsyncIterator, Tuple
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import PydanticOutputParser
 from .config import provider_settings
 from .output_schemas import (
     TwitterPerformanceReport,
-    GitHubPerformanceReport,
     TwitterContentSuggestions,
-    GitHubContentSuggestions,
     ReplySuggestion,
     CustomPromptResponse,
 )
@@ -25,7 +24,13 @@ class LangChainService:
 
     def __init__(self):
         api_key, base_url, model = provider_settings()
-        self.llm = ChatOpenAI(
+        self.llm = self._client(api_key, base_url, model)
+        suggestions_model = os.environ.get("SUGGESTIONS_MODEL_NAME") or model
+        self.suggestions_llm = self._client(api_key, base_url, suggestions_model)
+
+    @staticmethod
+    def _client(api_key: str, base_url: str, model: str):
+        return ChatOpenAI(
             model=model,
             api_key=api_key,
             base_url=base_url,
@@ -35,14 +40,14 @@ class LangChainService:
             max_retries=0,
         ).bind(response_format={"type": "json_object"})
 
-    async def generate_twitter_performance_report(
+    def _build_twitter_report_prompt(
         self,
         user_data: Dict[str, Any],
         posts_data: List[Dict[str, Any]],
         target_tier: str,
         previous_reports: Optional[List[str]] = None,
-    ) -> TwitterPerformanceReport:
-        """Generate a performance report for Twitter/X account"""
+    ) -> Tuple[ChatPromptTemplate, PydanticOutputParser, Dict[str, Any]]:
+        """Shared prompt/parser/inputs builder for both the blocking and streaming report paths"""
 
         parser = PydanticOutputParser(pydantic_object=TwitterPerformanceReport)
 
@@ -78,7 +83,7 @@ Provide a comprehensive performance report with metrics, sentiment analysis, sco
 
         # Prepare posts summary
         posts_summary = "\n".join([
-            f"- Tweet: {post.get('content', 'N/A')[:100]}... | "
+            f"- Tweet: {(post.get('content') or 'N/A')[:100]}... | "
             f"Likes: {post.get('likes', 0)} | Retweets: {post.get('retweets', 0)} | Replies: {post.get('replies', 0)} | "
             f"Views: {post.get('views', 'N/A')} | "
             f"{'[PINNED] ' if post.get('isPinned') else ''}"
@@ -90,9 +95,7 @@ Provide a comprehensive performance report with metrics, sentiment analysis, sco
 
         previous_context = recent_context(previous_reports, "No previous reports")
 
-        chain = prompt | self.llm | parser
-
-        result = await chain.ainvoke({
+        inputs = {
             "username": user_data.get("username", "Unknown"),
             "bio": user_data.get("bio", "No bio"),
             "followers": user_data.get("followers", 0),
@@ -101,93 +104,58 @@ Provide a comprehensive performance report with metrics, sentiment analysis, sco
             "target_tier": target_tier,
             "previous_context": previous_context,
             "format_instructions": parser.get_format_instructions(),
-        })
+        }
 
-        return result
+        return prompt, parser, inputs
 
-    async def generate_github_performance_report(
+    async def generate_twitter_performance_report(
         self,
         user_data: Dict[str, Any],
-        repos_data: List[Dict[str, Any]],
+        posts_data: List[Dict[str, Any]],
         target_tier: str,
         previous_reports: Optional[List[str]] = None,
-    ) -> GitHubPerformanceReport:
-        """Generate a performance report for GitHub account"""
+    ) -> TwitterPerformanceReport:
+        """Generate a performance report for Twitter/X account (blocking, non-streaming)"""
 
-        parser = PydanticOutputParser(pydantic_object=GitHubPerformanceReport)
-
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", """You are an expert software development analyst specializing in GitHub profile optimization.
-You analyze developer profiles and provide detailed, actionable performance reports.
-Your analysis should be tailored to the user's target tier: {target_tier}.
-
-For BEGINNER tier: Focus on consistency, basic contributions, and learning patterns.
-For INTERMEDIATE tier: Analyze code quality, project diversity, and collaboration.
-For ADVANCED tier: Evaluate technical leadership, open-source impact, and community engagement.
-For EXPERT tier: Assess innovation, industry influence, and ecosystem contributions.
-
-{format_instructions}"""),
-            ("user", """Analyze the following GitHub account data:
-
-User Profile:
-- Username: {username}
-- Bio: {bio}
-- Followers: {followers}
-- Following: {following}
-- Public Repos: {public_repos}
-
-Repository Analysis:
-{repos_summary}
-
-Contribution Stats:
-- Total Commits: {total_commits}
-- Total PRs: {total_prs}
-- Total Issues: {total_issues}
-
-Target Tier: {target_tier}
-
-Previous Reports Context (if any):
-{previous_context}
-
-Provide a comprehensive performance report with metrics, scores, and actionable insights.""")
-        ])
-
-        # Prepare repos summary
-        repos_summary = "\n".join([
-            f"- {repo.get('name', 'N/A')}: {(repo.get('description') or 'No description')[:80]}... | Stars: {repo.get('stars', 0)} | Language: {repo.get('language') or 'N/A'}"
-            for repo in repos_data[:10]  # Limit to 10 repos
-        ])
-
-        previous_context = recent_context(previous_reports, "No previous reports")
-
+        prompt, parser, inputs = self._build_twitter_report_prompt(
+            user_data, posts_data, target_tier, previous_reports
+        )
         chain = prompt | self.llm | parser
+        return await chain.ainvoke(inputs)
 
-        result = await chain.ainvoke({
-            "username": user_data.get("username", "Unknown"),
-            "bio": user_data.get("bio", "No bio"),
-            "followers": user_data.get("followers", 0),
-            "following": user_data.get("following", 0),
-            "public_repos": user_data.get("public_repos", 0),
-            "repos_summary": repos_summary,
-            "total_commits": user_data.get("total_commits", 0),
-            "total_prs": user_data.get("total_prs", 0),
-            "total_issues": user_data.get("total_issues", 0),
-            "target_tier": target_tier,
-            "previous_context": previous_context,
-            "format_instructions": parser.get_format_instructions(),
-        })
+    async def stream_twitter_performance_report(
+        self,
+        user_data: Dict[str, Any],
+        posts_data: List[Dict[str, Any]],
+        target_tier: str,
+        previous_reports: Optional[List[str]] = None,
+    ) -> AsyncIterator[str]:
+        """Stream raw tokens of the report as they're generated. The caller is
+        responsible for accumulating the text and parsing it into TwitterPerformanceReport
+        once the stream ends (see parse_twitter_report)."""
 
-        return result
+        prompt, _parser, inputs = self._build_twitter_report_prompt(
+            user_data, posts_data, target_tier, previous_reports
+        )
+        stream_chain = prompt | self.llm
+        async for chunk in stream_chain.astream(inputs):
+            if chunk.text:
+                yield chunk.text
 
-    async def generate_twitter_content_suggestions(
+    def parse_twitter_report(self, raw_text: str) -> TwitterPerformanceReport:
+        """Parse the accumulated raw text from stream_twitter_performance_report into the structured report"""
+        parser = PydanticOutputParser(pydantic_object=TwitterPerformanceReport)
+        return parser.parse(raw_text)
+
+    def _build_twitter_suggestions_prompt(
         self,
         user_data: Dict[str, Any],
         target_tier: str,
         based_on_report: Optional[str] = None,
         custom_prompt: Optional[str] = None,
         previous_suggestions: Optional[List[str]] = None,
-    ) -> TwitterContentSuggestions:
-        """Generate content suggestions for Twitter/X"""
+    ) -> Tuple[ChatPromptTemplate, PydanticOutputParser, Dict[str, Any]]:
+        """Shared prompt/parser/inputs builder for both the blocking and streaming suggestions paths"""
 
         parser = PydanticOutputParser(pydantic_object=TwitterContentSuggestions)
 
@@ -224,9 +192,7 @@ Provide actionable content suggestions including bio, tweets, posting strategy, 
         report_context = based_on_report if based_on_report else "No performance report available"
         previous_context = recent_context(previous_suggestions, "No previous suggestions")
 
-        chain = prompt | self.llm | parser
-
-        result = await chain.ainvoke({
+        inputs = {
             "username": user_data.get("username", "Unknown"),
             "bio": user_data.get("bio", "No bio"),
             "role_aspiration": user_data.get("role_aspiration", "Not specified"),
@@ -235,69 +201,49 @@ Provide actionable content suggestions including bio, tweets, posting strategy, 
             "custom_prompt": custom_prompt or "None",
             "previous_context": previous_context,
             "format_instructions": parser.get_format_instructions(),
-        })
+        }
 
-        return result
+        return prompt, parser, inputs
 
-    async def generate_github_content_suggestions(
+    async def generate_twitter_content_suggestions(
         self,
         user_data: Dict[str, Any],
         target_tier: str,
         based_on_report: Optional[str] = None,
         custom_prompt: Optional[str] = None,
         previous_suggestions: Optional[List[str]] = None,
-    ) -> GitHubContentSuggestions:
-        """Generate content suggestions for GitHub"""
+    ) -> TwitterContentSuggestions:
+        """Generate content suggestions for Twitter/X (blocking, non-streaming)"""
 
-        parser = PydanticOutputParser(pydantic_object=GitHubContentSuggestions)
+        prompt, parser, inputs = self._build_twitter_suggestions_prompt(
+            user_data, target_tier, based_on_report, custom_prompt, previous_suggestions
+        )
+        chain = prompt | self.suggestions_llm | parser
+        return await chain.ainvoke(inputs)
 
-        system_message = """You are an expert GitHub growth strategist.
-You create personalized suggestions to help developers grow their GitHub presence.
-Your suggestions should be tailored to the user's target tier: {target_tier}.
+    async def stream_twitter_content_suggestions(
+        self,
+        user_data: Dict[str, Any],
+        target_tier: str,
+        based_on_report: Optional[str] = None,
+        custom_prompt: Optional[str] = None,
+        previous_suggestions: Optional[List[str]] = None,
+    ) -> AsyncIterator[str]:
+        """Stream raw tokens of the suggestions as they're generated; parse with
+        parse_twitter_suggestions() once the stream ends."""
 
-{format_instructions}"""
+        prompt, _parser, inputs = self._build_twitter_suggestions_prompt(
+            user_data, target_tier, based_on_report, custom_prompt, previous_suggestions
+        )
+        stream_chain = prompt | self.suggestions_llm
+        async for chunk in stream_chain.astream(inputs):
+            if chunk.text:
+                yield chunk.text
 
-        user_message = """Create content suggestions for this GitHub account:
-
-User Profile:
-- Username: {username}
-- Bio: {bio}
-- Role/Aspiration: {role_aspiration}
-- Target Tier: {target_tier}
-
-Performance Report Context:
-{report_context}
-
-Custom Request (if any):
-{custom_prompt}
-
-Previous Suggestions Context:
-{previous_context}
-
-Provide actionable suggestions for commits, PRs, issues, bio, and overall growth strategy."""
-
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", system_message),
-            ("user", user_message)
-        ])
-
-        report_context = based_on_report if based_on_report else "No performance report available"
-        previous_context = recent_context(previous_suggestions, "No previous suggestions")
-
-        chain = prompt | self.llm | parser
-
-        result = await chain.ainvoke({
-            "username": user_data.get("username", "Unknown"),
-            "bio": user_data.get("bio", "No bio"),
-            "role_aspiration": user_data.get("role_aspiration", "Not specified"),
-            "target_tier": target_tier,
-            "report_context": report_context,
-            "custom_prompt": custom_prompt or "None",
-            "previous_context": previous_context,
-            "format_instructions": parser.get_format_instructions(),
-        })
-
-        return result
+    def parse_twitter_suggestions(self, raw_text: str) -> TwitterContentSuggestions:
+        """Parse the accumulated raw text from stream_twitter_content_suggestions"""
+        parser = PydanticOutputParser(pydantic_object=TwitterContentSuggestions)
+        return parser.parse(raw_text)
 
     async def generate_reply_suggestion(
         self,

@@ -2,7 +2,6 @@
 API routes for AI service endpoints.
 Handles performance reports, content suggestions, and custom prompts.
 """
-import json
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -11,20 +10,15 @@ from .config import require_service_token
 from .langchain_service import get_langchain_service
 from .output_schemas import (
     TwitterPerformanceReport,
-    GitHubPerformanceReport,
     TwitterContentSuggestions,
-    GitHubContentSuggestions,
     ReplySuggestion,
     CustomPromptResponse,
 )
+import json
 import logging
 
 log = logging.getLogger("uvicorn.error")
 router = APIRouter(prefix="/v1", tags=["AI"], dependencies=[Depends(require_service_token)])
-
-
-def sse(event: Dict[str, Any]) -> str:
-    return f"data: {json.dumps(event)}\n\n"
 
 
 # Request Models
@@ -43,43 +37,8 @@ class TwitterPerformanceRequest(BaseModel):
     )
 
 
-class GitHubPerformanceRequest(BaseModel):
-    """Request for GitHub performance report"""
-    user_data: Dict[str, Any] = Field(
-        description="User profile data (username, bio, followers, following, stats)"
-    )
-    repos_data: List[Dict[str, Any]] = Field(
-        description="Repository data (name, description, stars, language)"
-    )
-    target_tier: Literal["BEGINNER", "INTERMEDIATE", "ADVANCED", "EXPERT"]
-    previous_reports: Optional[List[str]] = Field(
-        default=None,
-        description="Previous reports for context"
-    )
-
-
 class TwitterSuggestionsRequest(BaseModel):
     """Request for Twitter content suggestions"""
-    user_data: Dict[str, Any] = Field(
-        description="User profile data (username, bio, role_aspiration)"
-    )
-    target_tier: Literal["BEGINNER", "INTERMEDIATE", "ADVANCED", "EXPERT"]
-    based_on_report: Optional[str] = Field(
-        default=None,
-        description="Performance report to base suggestions on"
-    )
-    custom_prompt: Optional[str] = Field(
-        default=None,
-        description="Custom user prompt (paid feature)"
-    )
-    previous_suggestions: Optional[List[str]] = Field(
-        default=None,
-        description="Previous suggestions for context"
-    )
-
-
-class GitHubSuggestionsRequest(BaseModel):
-    """Request for GitHub content suggestions"""
     user_data: Dict[str, Any] = Field(
         description="User profile data (username, bio, role_aspiration)"
     )
@@ -109,7 +68,7 @@ class ReplySuggestionRequest(BaseModel):
 class CustomPromptRequest(BaseModel):
     """Request for custom prompt response (paid feature)"""
     custom_prompt: str = Field(description="User's custom request")
-    platform_type: Literal["X", "GITHUB"]
+    platform_type: Literal["X"]
     user_context: Dict[str, Any] = Field(
         description="User context (username, role_aspiration, etc.)"
     )
@@ -155,67 +114,40 @@ async def generate_twitter_report(request: TwitterPerformanceRequest):
         raise HTTPException(502, "AI provider request failed") from None
 
 
+def _sse(event_type: str, payload: Dict[str, Any]) -> str:
+    return f"data: {json.dumps({'type': event_type, **payload})}\n\n"
+
+
 @router.post(
     "/reports/twitter/stream",
-    status_code=status.HTTP_200_OK,
-    summary="Stream Twitter Performance Report"
+    summary="Generate Twitter Performance Report (streaming)"
 )
 async def stream_twitter_report(request: TwitterPerformanceRequest):
     """
-    SSE wrapper for the dashboard's streaming report UI.
-
-    The current LangChain report generator returns a validated structured object,
-    so this endpoint streams status tokens while generating, then emits the final
-    `done` event shape expected by the Next.js route.
+    Same report as /reports/twitter, but streams raw tokens as Server-Sent Events
+    while the model writes, then emits a final 'done' event with the parsed report.
     """
+    service = get_langchain_service()
+
     async def event_stream():
+        accumulated = ""
         try:
-            yield sse({"type": "token", "content": "Analyzing profile and recent posts...\n"})
-            service = get_langchain_service()
-            result = await service.generate_twitter_performance_report(
+            async for token in service.stream_twitter_performance_report(
                 user_data=request.user_data,
                 posts_data=request.posts_data,
                 target_tier=request.target_tier,
                 previous_reports=request.previous_reports,
-            )
-            yield sse({"type": "done", "report": result.model_dump()})
+            ):
+                accumulated += token
+                yield _sse("token", {"content": token})
+
+            report = service.parse_twitter_report(accumulated)
+            yield _sse("done", {"report": report.model_dump()})
         except Exception as e:
             log.warning("Error streaming Twitter report: %s", type(e).__name__)
-            yield sse({"type": "error", "message": "AI provider request failed"})
+            yield _sse("error", {"message": "AI provider request failed"})
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
-
-
-@router.post(
-    "/reports/github",
-    response_model=GitHubPerformanceReport,
-    status_code=status.HTTP_200_OK,
-    summary="Generate GitHub Performance Report"
-)
-async def generate_github_report(request: GitHubPerformanceRequest):
-    """
-    Generate a comprehensive performance report for a GitHub account.
-
-    The report includes:
-    - Detailed metrics analysis (commits, PRs, issues, etc.)
-    - Overall performance score based on target tier
-    - Strengths and areas for improvement
-    - Top programming languages
-    - Activity patterns
-    - Actionable insights
-    """
-    try:
-        service = get_langchain_service()
-        result = await service.generate_github_performance_report(
-            user_data=request.user_data,
-            repos_data=request.repos_data,
-            target_tier=request.target_tier,
-            previous_reports=request.previous_reports,
-        )
-        return result
-    except Exception as e:
-        log.warning("Error generating GitHub report: %s", type(e).__name__)
-        raise HTTPException(502, "AI provider request failed") from None
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @router.post(
@@ -252,64 +184,35 @@ async def generate_twitter_suggestions(request: TwitterSuggestionsRequest):
 
 @router.post(
     "/suggestions/twitter/stream",
-    status_code=status.HTTP_200_OK,
-    summary="Stream Twitter Content Suggestions"
+    summary="Generate Twitter Content Suggestions (streaming)"
 )
 async def stream_twitter_suggestions(request: TwitterSuggestionsRequest):
     """
-    SSE wrapper for the dashboard's streaming suggestions UI.
-    Emits the `done` event shape expected by the Next.js route.
+    Same suggestions as /suggestions/twitter, but streams raw tokens as Server-Sent
+    Events while the model writes, then emits a final 'done' event with the parsed result.
     """
+    service = get_langchain_service()
+
     async def event_stream():
+        accumulated = ""
         try:
-            yield sse({"type": "token", "content": "Creating tailored content suggestions...\n"})
-            service = get_langchain_service()
-            result = await service.generate_twitter_content_suggestions(
+            async for token in service.stream_twitter_content_suggestions(
                 user_data=request.user_data,
                 target_tier=request.target_tier,
                 based_on_report=request.based_on_report,
                 custom_prompt=request.custom_prompt,
                 previous_suggestions=request.previous_suggestions,
-            )
-            yield sse({"type": "done", "suggestions": result.model_dump()})
+            ):
+                accumulated += token
+                yield _sse("token", {"content": token})
+
+            suggestions = service.parse_twitter_suggestions(accumulated)
+            yield _sse("done", {"suggestions": suggestions.model_dump()})
         except Exception as e:
             log.warning("Error streaming Twitter suggestions: %s", type(e).__name__)
-            yield sse({"type": "error", "message": "AI provider request failed"})
+            yield _sse("error", {"message": "AI provider request failed"})
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
-
-
-@router.post(
-    "/suggestions/github",
-    response_model=GitHubContentSuggestions,
-    status_code=status.HTTP_200_OK,
-    summary="Generate GitHub Content Suggestions"
-)
-async def generate_github_suggestions(request: GitHubSuggestionsRequest):
-    """
-    Generate personalized content suggestions for GitHub.
-
-    Includes:
-    - Bio suggestions
-    - Commit best practices
-    - PR suggestions
-    - Issue participation ideas
-    - Accounts to follow
-    - Growth strategies
-    """
-    try:
-        service = get_langchain_service()
-        result = await service.generate_github_content_suggestions(
-            user_data=request.user_data,
-            target_tier=request.target_tier,
-            based_on_report=request.based_on_report,
-            custom_prompt=request.custom_prompt,
-            previous_suggestions=request.previous_suggestions,
-        )
-        return result
-    except Exception as e:
-        log.warning("Error generating GitHub suggestions: %s", type(e).__name__)
-        raise HTTPException(502, "AI provider request failed") from None
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @router.post(

@@ -1,6 +1,6 @@
 # P.R.A.N. AI service
 
-FastAPI provides GitHub and X performance reports, content suggestions, and text completions to the Next.js application. LangChain prompts an OpenAI-compatible provider for JSON and validates structured results with Pydantic.
+FastAPI provides X performance reports, content suggestions, and text completions to the Next.js application. LangChain prompts an OpenAI-compatible provider for JSON and validates structured results with Pydantic.
 
 Use Python 3.12. Copy [.env.example](.env.example) to `.env`, set the personal provider credentials and a shared `AI_SERVICE_TOKEN` (generate with `openssl rand -hex 32`), and run:
 
@@ -15,8 +15,8 @@ The app requires `MODEL_API_KEY`, `OPENAI_COMPAT_BASE_URL`, `MODEL_NAME`, and th
 
 - Public: `GET /v1/health` returns JSON with `status: "ok"`.
 - All POST endpoints require `Authorization: Bearer <AI_SERVICE_TOKEN>`.
-- JSON: `/v1/reports/{github,twitter}`, `/v1/suggestions/{github,twitter,reply}`, `/v1/custom-prompt`, `/v1/completions`.
-- SSE: `/v1/reports/twitter/stream` and `/v1/suggestions/twitter/stream` send a progress token and a final `done` event with a `report` or `suggestions` object. For `/v1/completions` with `stream: true`, the backend emits `token` events followed by `done`. A failed stream ends with an `error` event. See `/docs` for request schemas.
+- JSON: `/v1/reports/twitter`, `/v1/suggestions/{twitter,reply}`, `/v1/custom-prompt`, `/v1/completions`.
+- SSE: `/v1/reports/twitter/stream` and `/v1/suggestions/twitter/stream` send model text chunks and a final `done` event with a `report` or `suggestions` object. For `/v1/completions` with `stream: true`, the backend emits `token` events followed by `done`. A failed stream ends with an `error` event. See `/docs` for request schemas.
 
 For local automated checks, run `pip install -r requirements-dev.txt`, then `python -m pytest -q`. Tests use a loopback provider stub; no API key or network account is needed.
 

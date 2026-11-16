@@ -55,44 +55,6 @@ class TwitterPerformanceReport(BaseModel):
     )
 
 
-# GitHub Performance Report Schemas
-class GitHubMetrics(BaseModel):
-    """Metrics for GitHub performance analysis"""
-    total_commits: int = Field(description="Total commits in analysis period")
-    total_prs: int = Field(description="Total pull requests")
-    total_issues: int = Field(description="Total issues created/participated in")
-    total_stars: int = Field(description="Total stars across repositories")
-    total_forks: int = Field(description="Total forks across repositories")
-    follower_count: int = Field(description="Current follower count")
-    following_count: int = Field(description="Current following count")
-    active_repos: int = Field(description="Number of active repositories")
-    contribution_streak: int = Field(description="Current contribution streak in days")
-
-
-class GitHubPerformanceReport(BaseModel):
-    """Complete performance report for GitHub"""
-    metrics: GitHubMetrics
-    overall_score: int = Field(
-        ge=0, le=100,
-        description="Overall performance score relative to target tier (0-100)"
-    )
-    strengths: List[str] = Field(
-        description="Key strengths identified in the profile"
-    )
-    areas_for_improvement: List[str] = Field(
-        description="Areas that need improvement"
-    )
-    top_languages: List[str] = Field(
-        description="Top programming languages used"
-    )
-    activity_pattern: str = Field(
-        description="Description of contribution activity pattern"
-    )
-    summary: str = Field(
-        description="Brief summary of the performance analysis"
-    )
-
-
 # Content Suggestion Schemas
 class TwitterBioSuggestion(BaseModel):
     """Bio suggestion for Twitter"""
@@ -147,78 +109,6 @@ class ReplySuggestion(BaseModel):
     )
     reasoning: str = Field(
         description="Why this reply would be effective"
-    )
-
-
-class GitHubBioSuggestion(BaseModel):
-    """Bio suggestion for GitHub"""
-    suggested_bio: str = Field(
-        description="Suggested GitHub bio"
-    )
-    reasoning: str = Field(
-        description="Explanation for why this bio would be effective"
-    )
-
-
-class CommitSuggestion(BaseModel):
-    """Commit best practices suggestion"""
-    focus_area: str = Field(
-        description="Area of improvement for commits"
-    )
-    specific_suggestion: str = Field(
-        description="Specific actionable suggestion"
-    )
-    example: str = Field(
-        description="Example commit message or practice"
-    )
-
-
-class PRSuggestion(BaseModel):
-    """Pull request suggestion"""
-    focus_area: str = Field(
-        description="Area of improvement for PRs"
-    )
-    specific_suggestion: str = Field(
-        description="Specific actionable suggestion"
-    )
-    example: str = Field(
-        description="Example PR title or description"
-    )
-
-
-class IssueSuggestion(BaseModel):
-    """Issue participation suggestion"""
-    suggestion_type: Literal["create", "participate", "organize"] = Field(
-        description="Type of issue suggestion"
-    )
-    specific_suggestion: str = Field(
-        description="Specific actionable suggestion"
-    )
-    impact: str = Field(
-        description="Expected impact of following this suggestion"
-    )
-
-
-class GitHubContentSuggestions(BaseModel):
-    """Content suggestions for GitHub"""
-    bio_suggestion: Optional[GitHubBioSuggestion] = None
-    commit_suggestions: List[CommitSuggestion] = Field(
-        description="Suggestions for improving commit practices"
-    )
-    pr_suggestions: List[PRSuggestion] = Field(
-        description="Suggestions for pull requests"
-    )
-    issue_suggestions: List[IssueSuggestion] = Field(
-        description="Suggestions for issue participation"
-    )
-    accounts_to_follow: List[str] = Field(
-        description="Suggested developers to follow for growth"
-    )
-    recommended_projects: List[str] = Field(
-        description="Types of projects to contribute to"
-    )
-    growth_strategy: str = Field(
-        description="Overall strategy for GitHub growth"
     )
 
 

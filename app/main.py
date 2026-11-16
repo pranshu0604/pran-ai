@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 
 from .config import provider_settings, require_service_token, service_token
 from .llm import LLMClient
-from .routes import router as ai_router, sse
+from .routes import router as ai_router, _sse
 from .schemas import CompletionRequest, CompletionResponse
 
 load_dotenv()
@@ -50,11 +50,11 @@ async def completions(req: CompletionRequest, request: Request):
         async def streamer():
             try:
                 async for chunk in llm.stream_completion(req.prompt, req.max_tokens):
-                    yield sse({"type": "token", "content": chunk})
-                yield sse({"type": "done"})
+                    yield _sse("token", {"content": chunk})
+                yield _sse("done", {})
             except Exception as error:
                 log.warning("Completion stream failed: %s", type(error).__name__)
-                yield sse({"type": "error", "message": "AI provider request failed"})
+                yield _sse("error", {"message": "AI provider request failed"})
 
         return StreamingResponse(streamer(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 

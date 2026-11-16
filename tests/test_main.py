@@ -13,13 +13,7 @@ TOKEN = "local-tests-only-00000000000000000000"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 PROFILE = {"user_data": {"username": "portfolio"}, "target_tier": "BEGINNER"}
 CONTRACTS = {
-    "/v1/reports/github": (
-        {**PROFILE, "repos_data": [{"name": "repo", "description": None, "language": None}]},
-        "overall_score",
-        73,
-    ),
-    "/v1/reports/twitter": ({**PROFILE, "posts_data": []}, "overall_score", 73),
-    "/v1/suggestions/github": (PROFILE, "growth_strategy", "Write a quickstart"),
+    "/v1/reports/twitter": ({**PROFILE, "posts_data": [{"content": None}]}, "overall_score", 73),
     "/v1/suggestions/twitter": (PROFILE, "engagement_strategy", "Share project progress"),
 }
 STREAMS = {
@@ -93,7 +87,8 @@ def test_json_contract(client, path):
 def test_twitter_stream_contract(client, path):
     payload, done_key, field, expected = STREAMS[path]
     messages = events(client.post(path, json=payload, headers=AUTH))
-    assert [msg["type"] for msg in messages] == ["token", "done"]
+    assert messages[0]["type"] == "token"
+    assert messages[-1]["type"] == "done"
     assert messages[-1][done_key][field] == expected
 
 
