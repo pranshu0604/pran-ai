@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 def provider_settings():
     names = ("MODEL_API_KEY", "OPENAI_COMPAT_BASE_URL", "MODEL_NAME")
     values = tuple(os.getenv(name, "").strip() for name in names)
-    missing = [name for name, value in zip(names, values) if not value]
+    missing = [name for name, value in zip(names, values, strict=True) if not value]
     if missing:
         raise RuntimeError("Missing AI provider settings: " + ", ".join(missing))
     key, base_url, model = values
