@@ -1,14 +1,19 @@
-# Ignore local environment files for the AI microservice
+# Secrets
 .env
-.env.local
-
-# Node modules / python envs (if applicable)
-node_modules/
-.venv/
-
 .env.*
 !.env.example
-venv/
+
+# Python
 __pycache__/
 *.py[cod]
+.venv/
+venv/
+env/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Local output
+.DS_Store
+eval-report*.json
