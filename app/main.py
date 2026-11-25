@@ -1,17 +1,20 @@
-import logging
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
-from .config import provider_settings, require_service_token, service_token
+from .config import provider_settings, service_token
 from .llm import LLMClient
-from .routes import router as ai_router, _sse
-from .schemas import CompletionRequest, CompletionResponse
+from .observability import RequestContextMiddleware, configure_logging
+from .routes import router as ai_router
 
 load_dotenv()
-log = logging.getLogger("uvicorn.error")
+configure_logging()
+
+TITLE = "P.R.A.N. AI Service"
+VERSION = "2.0.0"
 
 
 @asynccontextmanager
@@ -22,44 +25,26 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        await app.state.llm.client.close()
+        await app.state.llm.close()
 
 
-app = FastAPI(title="ORM AI Service", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title=TITLE, version=VERSION, lifespan=lifespan)
+app.add_middleware(RequestContextMiddleware)
 app.include_router(ai_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError):
+    """422 listing field paths and messages only; submitted values are never echoed."""
+    detail = [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 @app.get("/")
 async def root():
-    return {"service": app.title, "version": app.version, "status": "running"}
+    return {"service": TITLE, "version": VERSION, "status": "running"}
 
 
 @app.get("/v1/health")
 async def health():
-    return {"status": "ok", "service": app.title, "version": app.version}
-
-
-@app.post(
-    "/v1/completions",
-    response_model=CompletionResponse,
-    dependencies=[Depends(require_service_token)],
-)
-async def completions(req: CompletionRequest, request: Request):
-    llm = request.app.state.llm
-    if req.stream:
-        async def streamer():
-            try:
-                async for chunk in llm.stream_completion(req.prompt, req.max_tokens):
-                    yield _sse("token", {"content": chunk})
-                yield _sse("done", {})
-            except Exception as error:
-                log.warning("Completion stream failed: %s", type(error).__name__)
-                yield _sse("error", {"message": "AI provider request failed"})
-
-        return StreamingResponse(streamer(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
-
-    try:
-        return CompletionResponse(text=await llm.generate_completion(req.prompt, req.max_tokens))
-    except Exception as error:
-        log.warning("Completion failed: %s", type(error).__name__)
-        raise HTTPException(502, "AI provider request failed") from None
+    return {"status": "ok", "service": TITLE, "version": VERSION}
